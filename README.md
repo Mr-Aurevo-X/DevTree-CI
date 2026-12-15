@@ -1,32 +1,32 @@
 # DevTree-CI
 
-Workflows GitHub Actions **réutilisables** (`workflow_call`) des apps Windows du Dev Central Tree.
-Ils **vérifient** seulement : aucun build d'installeur, aucune release, aucun secret.
-Les releases restent construites en local par Shipyard.
+**Reusable** GitHub Actions workflows (`workflow_call`) for the Windows apps of the Mr-Aurevo-X account.
+They only **verify**: no installer build, no release, no secret.
+Releases are still built locally.
 
-Ce dépôt doit rester **public** : un dépôt public ne peut pas appeler un workflow d'un dépôt privé.
+This repository must stay **public**: a public repository cannot call a workflow from a private one.
 
 ## Workflows
 
-| Fichier | Pour | Étapes |
+| File | For | Steps |
 |---|---|---|
-| `.github/workflows/python.yml` | Apps PyInstaller + Inno (Hubs, AchievoX, Dashboard…) | gitleaks · ruff · spec PyInstaller (syntaxe + chemins en dur) ou script de build `.ps1` (syntaxe) · pytest si `tests/test_*.py` |
-| `.github/workflows/rust.yml` | Apps Tauri v2 et Rust (PixClean, LocalDock, VoidBlob…) | gitleaks · `cargo fmt --check` · `clippy -D warnings` · `cargo test --locked` · `npm test` si présent · pytest annexe en option |
+| `.github/workflows/python.yml` | PyInstaller + Inno apps (Hubs, AchievoX, Dashboard…) | gitleaks · ruff · PyInstaller spec (syntax + hard-coded paths) or `.ps1` build script (syntax) · pytest if `tests/test_*.py` |
+| `.github/workflows/rust.yml` | Tauri v2 and Rust apps (PixClean, LocalDock, VoidBlob…) | gitleaks · `cargo fmt --check` · `clippy -D warnings` · `cargo test --locked` · `npm test` if present · optional extra pytest |
 
-Sur Windows, pytest tourne sous un compte **standard** créé pour le run (`standard-user: true`, par défaut),
-avec son propre profil (TEMP, APPDATA) : le runner GitHub est l'Administrator intégré, ce qui fausse
-les tests d'ACL et de propriétaire des Hubs.
+On Windows, pytest runs under a **standard** account created for the run (`standard-user: true`, the default),
+with its own profile (TEMP, APPDATA): the GitHub runner is the built-in Administrator, which skews
+the Hubs' ACL and ownership tests.
 
-Rust est figé sur la version de la machine de build (`rust-toolchain`, 1.96.1) : la monter ici
-après un `rustup update`, sinon un nouveau lint clippy peut casser toutes les apps d'un coup.
+Rust is pinned to the build machine's version (`rust-toolchain`, 1.96.1): bump it here
+after a `rustup update`, otherwise a new clippy lint can break all the apps at once.
 
-Le job gitleaks tourne sur Ubuntu (binaire officiel, SHA-256 vérifié) et scanne tout l'historique.
-Les autres jobs tournent sur `windows-latest` (gratuit et illimité pour un dépôt public ;
-compte double sur un dépôt privé).
+The gitleaks job runs on Ubuntu (official binary, SHA-256 verified) and scans the whole history.
+The other jobs run on `windows-latest` (free and unlimited for a public repository;
+counts double on a private repository).
 
-## Brancher une app
+## Hooking up an app
 
-`.github/workflows/ci.yml` dans l'app :
+`.github/workflows/ci.yml` in the app:
 
 ```yaml
 name: CI
@@ -44,14 +44,14 @@ jobs:
   ci:
     uses: Mr-Aurevo-X/DevTree-CI/.github/workflows/python.yml@main
     with:
-      spec: MonApp.spec            # ou build-script: scripts/build.ps1
+      spec: MonApp.spec            # or build-script: scripts/build.ps1
 ```
 
-Entrées : voir le bloc `workflow_call.inputs` en tête de chaque workflow.
+Inputs: see the `workflow_call.inputs` block at the top of each workflow.
 
-Dépôt privé : ne garder que `workflow_dispatch` (lancement à la main) pour ménager le quota gratuit.
+Private repository: keep only `workflow_dispatch` (manual launch) to spare the free quota.
 
-## Mettre à jour
+## Updating
 
-Les apps suivent `@main` : un commit ici change la CI de toutes les apps au prochain run.
-Les actions tierces sont épinglées par SHA ; gitleaks par version + SHA-256.
+Apps follow `@main`: a commit here changes the CI of all apps at the next run.
+Third-party actions are pinned by SHA; gitleaks by version + SHA-256.
