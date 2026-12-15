@@ -170,6 +170,23 @@ jobs:
           icacls $env:GITHUB_WORKSPACE /grant "${name}:(OI)(CI)M" /T /Q | Out-Null
           $py = (Get-Command python).Source
           $cred = [pscredential]::new("$env:COMPUTERNAME\$name", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          # Premier lancement : Windows crée le profil du compte.
+          Start-Process cmd.exe -ArgumentList "/c", "exit" -Credential $cred -LoadUserProfile -NoNewWindow -Wait
+          $sid = ([Security.Principal.NTAccount]$name).Translate([Security.Principal.SecurityIdentifier]).Value
+          $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+          $tmp = Join-Path $prof "AppData\Local\Temp"
+          if (-not (Test-Path $tmp)) {
+            # Créé par le compte lui-même, pour qu'il en soit propriétaire.
+            Start-Process cmd.exe -ArgumentList "/c", "mkdir `"$tmp`"" -Credential $cred -LoadUserProfile -NoNewWindow -Wait
+          }
+          # Le processus enfant hérite de cet environnement : celui du compte standard, pas de l'admin.
+          $env:USERPROFILE = $prof
+          $env:USERNAME = $name
+          $env:APPDATA = Join-Path $prof "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $prof "AppData\Local"
+          $env:TEMP = $tmp
+          $env:TMP = $tmp
+          "Profil standard : $prof"
           $out = Join-Path $env:RUNNER_TEMP "pytest-out.txt"
           $err = Join-Path $env:RUNNER_TEMP "pytest-err.txt"
           $pyArgs = @("-m", "pytest", "-q", "-p", "no:cacheprovider") + ($env:PYTEST_ARGS -split '\s+' | Where-Object { $_ })
