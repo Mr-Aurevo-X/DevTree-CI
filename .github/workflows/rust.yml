@@ -1,0 +1,130 @@
+# Copyright (C) 2026 Mr-Aurevo-X
+# SPDX-License-Identifier: GPL-3.0-or-later
+# CI partagée des apps Rust et Tauri v2 du Dev Central Tree.
+# Appelée par le .github/workflows/ci.yml de chaque app. Vérifie, ne publie rien :
+# pas de `tauri build` ni d'installeur ici, les releases restent construites par Shipyard.
+
+name: Rust / Tauri (réutilisable)
+
+on:
+  workflow_call:
+    inputs:
+      manifest-path:
+        description: "Cargo.toml du crate ou du workspace (chemin depuis la racine du dépôt)."
+        type: string
+        default: src-tauri/Cargo.toml
+      clippy-args:
+        description: "Options passées à clippy après `--`."
+        type: string
+        default: "-D warnings"
+      node-tests:
+        description: "Lance `npm ci` puis `npm test` si package.json a un script test (front statique des apps Tauri)."
+        type: boolean
+        default: true
+      pytest-paths:
+        description: "Tests Python annexes à lancer (ex. tests/). Vide = aucun."
+        type: string
+        default: ""
+      runs-on:
+        description: "Runner (Windows par défaut : cibles MSVC, WebView2, crates windows-rs)."
+        type: string
+        default: windows-latest
+
+permissions:
+  contents: read
+
+jobs:
+  # Même job dans python.yml : garder les deux identiques.
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (tout l'historique)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .
+
+  rust:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 45
+    env:
+      MANIFEST: ${{ inputs.manifest-path }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Dossier du workspace (cache)
+        id: ws
+        shell: bash
+        run: echo "dir=$(dirname "$MANIFEST")" >> "$GITHUB_OUTPUT"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ steps.ws.outputs.dir }}
+
+      - name: cargo fmt --check
+        shell: bash
+        run: cargo fmt --all --check --manifest-path "$MANIFEST"
+
+      - name: cargo clippy
+        shell: bash
+        run: cargo clippy --locked --all-targets --manifest-path "$MANIFEST" -- ${{ inputs.clippy-args }}
+
+      - name: cargo test
+        shell: bash
+        run: cargo test --locked --manifest-path "$MANIFEST"
+
+      - name: Script npm test ?
+        id: npm
+        if: inputs.node-tests
+        shell: bash
+        run: |
+          if [ -f package.json ] && node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Pas de script test dans package.json : étape sautée."
+          fi
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.npm.outputs.found == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Front (npm test)
+        if: steps.npm.outputs.found == 'true'
+        shell: bash
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: inputs.pytest-paths != ''
+        with:
+          python-version: "3.13"
+
+      - name: Tests Python annexes
+        if: inputs.pytest-paths != ''
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check -q pytest
+          python -m pytest -q -p no:cacheprovider ${{ inputs.pytest-paths }}

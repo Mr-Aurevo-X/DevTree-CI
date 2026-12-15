@@ -1,0 +1,153 @@
+# Copyright (C) 2026 Mr-Aurevo-X
+# SPDX-License-Identifier: GPL-3.0-or-later
+# CI partagée des apps Python (PyInstaller + Inno Setup) du Dev Central Tree.
+# Appelée par le .github/workflows/ci.yml de chaque app. Vérifie, ne publie rien :
+# les releases restent construites en local par Shipyard.
+
+name: Python (réutilisable)
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: "Version de Python (celle des .venv de build)."
+        type: string
+        default: "3.13"
+      requirements:
+        description: "Fichiers requirements à installer pour les tests, séparés par des espaces (absents = ignorés)."
+        type: string
+        default: requirements.txt requirements-dev.txt
+      ruff-version:
+        type: string
+        default: "0.15.13"
+      ruff-args:
+        description: "Options ajoutées à `ruff check` (ex. --extend-ignore pour une dette connue)."
+        type: string
+        default: ""
+      pytest-args:
+        type: string
+        default: ""
+      spec:
+        description: "Spec PyInstaller à vérifier (chemin depuis la racine du dépôt). Vide = aucune."
+        type: string
+        default: ""
+      build-script:
+        description: "Script PowerShell de build à vérifier (apps sans .spec, comme les Hubs). Vide = aucun."
+        type: string
+        default: ""
+      runs-on:
+        description: "Runner du job Python (Windows par défaut : pywin32, winreg, WebView2)."
+        type: string
+        default: windows-latest
+
+permissions:
+  contents: read
+
+jobs:
+  # Même job dans rust.yml : garder les deux identiques.
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (tout l'historique)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .
+
+  python:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Ruff
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check -q "ruff==${{ inputs.ruff-version }}"
+          ruff check --output-format=github ${{ inputs.ruff-args }} .
+
+      - name: Spec PyInstaller (syntaxe + fichiers référencés)
+        if: inputs.spec != ''
+        shell: bash
+        env:
+          SPEC: ${{ inputs.spec }}
+        run: |
+          python - <<'PY'
+          import ast, os, sys
+          spec = os.environ["SPEC"]
+          src = open(spec, encoding="utf-8").read()
+          tree = ast.parse(src, spec)
+          base = os.path.dirname(os.path.abspath(spec))
+          calls = {n.func.id: n for n in ast.walk(tree)
+                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+          if "Analysis" not in calls or "EXE" not in calls:
+              sys.exit(f"{spec}: Analysis(...) ou EXE(...) introuvable")
+          # Chemins écrits en dur (scripts d'entrée, icône) : ils doivent exister.
+          paths = []
+          a = calls["Analysis"]
+          if a.args and isinstance(a.args[0], ast.List):
+              paths += [e.value for e in a.args[0].elts if isinstance(e, ast.Constant)]
+          for kw in calls["EXE"].keywords:
+              if kw.arg == "icon":
+                  v = kw.value
+                  elts = v.elts if isinstance(v, ast.List) else [v]
+                  paths += [e.value for e in elts if isinstance(e, ast.Constant)]
+          missing = [p for p in paths if not os.path.exists(os.path.join(base, p.replace("\\", os.sep)))]
+          if missing:
+              sys.exit(f"{spec}: fichiers absents : {missing}")
+          print(f"{spec}: OK ({len(paths)} chemins vérifiés)")
+          PY
+
+      - name: Script de build (syntaxe PowerShell)
+        if: inputs.build-script != ''
+        shell: pwsh
+        env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path $env:BUILD_SCRIPT), [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { "::error file=$env:BUILD_SCRIPT::$_" }; exit 1 }
+          "$env:BUILD_SCRIPT : OK"
+
+      - name: Tests présents ?
+        id: tests
+        shell: bash
+        run: |
+          if [ -n "$(git ls-files 'tests/test_*.py' 'tests/**/test_*.py' 'test_*.py')" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Aucun test pytest : étape sautée."
+          fi
+
+      - name: Dépendances
+        if: steps.tests.outputs.found == 'true'
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check -q pytest
+          for f in ${{ inputs.requirements }}; do
+            if [ -f "$f" ]; then python -m pip install --disable-pip-version-check -q -r "$f"; fi
+          done
+
+      - name: Pytest
+        if: steps.tests.outputs.found == 'true'
+        shell: bash
+        run: python -m pytest -q -p no:cacheprovider ${{ inputs.pytest-args }}
