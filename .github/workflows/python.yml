@@ -39,6 +39,10 @@ on:
         description: "Runner du job Python (Windows par défaut : pywin32, winreg, WebView2)."
         type: string
         default: windows-latest
+      standard-user:
+        description: "Windows : lance pytest sous un compte standard créé pour le run, comme sur un vrai PC. Le runner tourne sous l'Administrator intégré, ce qui fausse les tests d'ACL et de propriétaire."
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -50,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -70,11 +74,11 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
 
@@ -148,6 +152,29 @@ jobs:
           done
 
       - name: Pytest
-        if: steps.tests.outputs.found == 'true'
+        if: steps.tests.outputs.found == 'true' && !(inputs.standard-user && runner.os == 'Windows')
         shell: bash
         run: python -m pytest -q -p no:cacheprovider ${{ inputs.pytest-args }}
+
+      - name: Pytest (compte Windows standard)
+        if: steps.tests.outputs.found == 'true' && inputs.standard-user && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          # Compte jetable, non administrateur, mot de passe aléatoire jamais affiché.
+          $name = "ci-std"
+          $pw = "Aa1!" + [guid]::NewGuid().ToString("N")
+          net user $name $pw /add /y | Out-Null
+          if ($LASTEXITCODE) { throw "net user a échoué" }
+          icacls $env:GITHUB_WORKSPACE /grant "${name}:(OI)(CI)M" /T /Q | Out-Null
+          $py = (Get-Command python).Source
+          $cred = [pscredential]::new("$env:COMPUTERNAME\$name", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $out = Join-Path $env:RUNNER_TEMP "pytest-out.txt"
+          $err = Join-Path $env:RUNNER_TEMP "pytest-err.txt"
+          $pyArgs = @("-m", "pytest", "-q", "-p", "no:cacheprovider") + ($env:PYTEST_ARGS -split '\s+' | Where-Object { $_ })
+          $p = Start-Process -FilePath $py -ArgumentList $pyArgs -WorkingDirectory $env:GITHUB_WORKSPACE `
+            -Credential $cred -LoadUserProfile -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
+          Get-Content $out, $err
+          exit $p.ExitCode
