@@ -1,8 +1,8 @@
 # Copyright (C) 2026 Mr-Aurevo-X
 # SPDX-License-Identifier: GPL-3.0-or-later
-# CI partagée des apps Rust et Tauri v2 du Dev Central Tree.
-# Appelée par le .github/workflows/ci.yml de chaque app. Vérifie, ne publie rien :
-# pas de `tauri build` ni d'installeur ici, les releases restent construites par Shipyard.
+# Shared CI for the Rust and Tauri v2 apps of the Mr-Aurevo-X account.
+# Called by each app's .github/workflows/ci.yml. It checks, it publishes nothing:
+# no `tauri build` and no installer here; releases are still built locally.
 
 name: Rust / Tauri (réutilisable)
 

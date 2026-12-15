@@ -1,8 +1,8 @@
 # Copyright (C) 2026 Mr-Aurevo-X
 # SPDX-License-Identifier: GPL-3.0-or-later
-# CI partagée des apps Python (PyInstaller + Inno Setup) du Dev Central Tree.
-# Appelée par le .github/workflows/ci.yml de chaque app. Vérifie, ne publie rien :
-# les releases restent construites en local par Shipyard.
+# Shared CI for the Python apps (PyInstaller + Inno Setup) of the Mr-Aurevo-X account.
+# Called by each app's .github/workflows/ci.yml. It checks, it publishes nothing:
+# releases are still built locally.
 
 name: Python (réutilisable)
 
