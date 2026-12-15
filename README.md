@@ -13,6 +13,13 @@ Ce dépôt doit rester **public** : un dépôt public ne peut pas appeler un wor
 | `.github/workflows/python.yml` | Apps PyInstaller + Inno (Hubs, AchievoX, Dashboard…) | gitleaks · ruff · spec PyInstaller (syntaxe + chemins en dur) ou script de build `.ps1` (syntaxe) · pytest si `tests/test_*.py` |
 | `.github/workflows/rust.yml` | Apps Tauri v2 et Rust (PixClean, LocalDock, VoidBlob…) | gitleaks · `cargo fmt --check` · `clippy -D warnings` · `cargo test --locked` · `npm test` si présent · pytest annexe en option |
 
+Sur Windows, pytest tourne sous un compte **standard** créé pour le run (`standard-user: true`, par défaut),
+avec son propre profil (TEMP, APPDATA) : le runner GitHub est l'Administrator intégré, ce qui fausse
+les tests d'ACL et de propriétaire des Hubs.
+
+Rust est figé sur la version de la machine de build (`rust-toolchain`, 1.96.1) : la monter ici
+après un `rustup update`, sinon un nouveau lint clippy peut casser toutes les apps d'un coup.
+
 Le job gitleaks tourne sur Ubuntu (binaire officiel, SHA-256 vérifié) et scanne tout l'historique.
 Les autres jobs tournent sur `windows-latest` (gratuit et illimité pour un dépôt public ;
 compte double sur un dépôt privé).
