@@ -38,7 +38,7 @@ permissions:
   contents: read
 
 jobs:
-  # Même job dans python.yml : garder les deux identiques.
+  # Même job dans python.yml, rust.yml et secrets.yml : garder les trois identiques.
   secrets:
     name: Secrets (gitleaks)
     runs-on: ubuntu-latest

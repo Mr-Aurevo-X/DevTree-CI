@@ -12,6 +12,7 @@ This repository must stay **public**: a public repository cannot call a workflow
 |---|---|---|
 | `.github/workflows/python.yml` | PyInstaller + Inno apps (Hubs, AchievoX, Dashboard…) | gitleaks · ruff · PyInstaller spec (syntax + hard-coded paths) or `.ps1` build script (syntax) · pytest if `tests/test_*.py` |
 | `.github/workflows/rust.yml` | Tauri v2 and Rust apps (PixClean, LocalDock, VoidBlob…) | gitleaks · `cargo fmt --check` · `clippy -D warnings` · `cargo test --locked` · `npm test` if present · optional extra pytest |
+| `.github/workflows/secrets.yml` | Everything else (PowerShell, Node, Android, web), next to the repository's own job | gitleaks |
 
 On Windows, pytest runs under a **standard** account created for the run (`standard-user: true`, the default),
 with its own profile (TEMP, APPDATA): the GitHub runner is the built-in Administrator, which skews
