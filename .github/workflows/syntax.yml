@@ -1,0 +1,70 @@
+# Copyright (C) 2026 Mr-Aurevo-X
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Shared syntax check for the repositories made of scripts, styles and texts, which have no test suite:
+# every tracked PowerShell, Python, JavaScript, shell and JSON file must at least parse.
+
+name: Syntaxe (réutilisable)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: Syntax
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Windows PowerShell 5.1, as on the PC: it reads a script without BOM as ANSI, PowerShell 7 does not.
+      - name: PowerShell
+        shell: powershell
+        run: |
+          $files = @(git -c core.quotepath=off ls-files '*.ps1' '*.psm1' '*.psd1')
+          $bad = 0
+          foreach ($f in $files) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $f).Path, [ref]$null, [ref]$errors)
+            foreach ($e in @($errors)) { "::error file=$f,line=$($e.Extent.StartLineNumber)::$($e.Message)"; $bad++ }
+          }
+          "$($files.Count) file(s), $bad error(s)"
+          if ($bad) { exit 1 }
+
+      - name: Python and JSON
+        shell: python
+        run: |
+          import ast, json, subprocess, sys
+          out = subprocess.run(["git", "ls-files", "-z", "*.py", "*.json"], capture_output=True, check=True).stdout
+          files = [f for f in out.decode("utf-8").split("\0") if f]
+          bad = 0
+          for f in files:
+              try:
+                  data = open(f, "rb").read()
+                  if f.endswith(".py"):
+                      ast.parse(data, f)
+                  else:
+                      json.loads(data.decode("utf-8-sig"))
+              except (SyntaxError, ValueError) as e:
+                  bad += 1
+                  print(f"::error file={f},line={getattr(e, 'lineno', None) or 1}::{type(e).__name__}: {e}".encode("ascii", "replace").decode())
+          print(f"{len(files)} file(s), {bad} error(s)")
+          sys.exit(1 if bad else 0)
+
+      - name: JavaScript and shell
+        shell: bash
+        run: |
+          count=0; bad=0
+          while IFS= read -r -d '' f; do
+            count=$((count + 1))
+            case "$f" in
+              *.sh) bash -n "$f" || { echo "::error file=$f::shell syntax error"; bad=$((bad + 1)); } ;;
+              *) node --check "$f" || { echo "::error file=$f::JavaScript syntax error"; bad=$((bad + 1)); } ;;
+            esac
+          done < <(git ls-files -z '*.js' '*.mjs' '*.cjs' '*.sh')
+          echo "$count file(s), $bad error(s)"
+          [ "$bad" -eq 0 ]
